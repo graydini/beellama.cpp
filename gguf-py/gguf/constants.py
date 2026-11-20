@@ -727,7 +727,6 @@ class MODEL_ARCH(IntEnum):
     PADDLEOCR        = auto()
     MIMO2            = auto()
     STEP35           = auto()
-    MAPLE            = auto()
     SPARK2_5           = auto()
     LLAMA_EMBED      = auto()
     MAINCODER        = auto()
