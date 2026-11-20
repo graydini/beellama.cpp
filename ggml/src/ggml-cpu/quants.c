@@ -1594,3 +1594,21 @@ void quantize_row_iq4_xs(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, 
     assert(k % QK_K == 0);
     quantize_iq4_xs(x, y, 1, k, NULL);
 }
+
+/* Token-batched K-quant dots: x86 has SSE forms in arch/x86/quants.c; everywhere else this is the
+ * plain loop over the ordinary dot, so no other architecture changes behaviour or links. */
+#if !defined(__x86_64__) && !defined(__i386__)
+#define GGML_MUL_MAT_TOKENS_FALLBACK(T)                                                          \
+    void ggml_mul_mat_##T##_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs,               \
+            const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt) {    \
+        for (int t = 0; t < nt; ++t) {                                                            \
+            ggml_vec_dot_##T##_q8_K(n, (float *) ((char *) s + t*hs), 0, vx, 0,                   \
+                    (const char *) vy + t*hy, 0, 1);                                              \
+        }                                                                                         \
+    }
+GGML_MUL_MAT_TOKENS_FALLBACK(q3_K)
+GGML_MUL_MAT_TOKENS_FALLBACK(q4_K)
+GGML_MUL_MAT_TOKENS_FALLBACK(q5_K)
+GGML_MUL_MAT_TOKENS_FALLBACK(q6_K)
+#undef GGML_MUL_MAT_TOKENS_FALLBACK
+#endif

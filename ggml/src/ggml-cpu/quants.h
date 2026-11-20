@@ -67,6 +67,11 @@ void ggml_vec_dot_q4_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const voi
 void ggml_vec_dot_q5_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 
+void ggml_mul_mat_q4_K_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt);
+void ggml_mul_mat_q6_K_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt);
+void ggml_mul_mat_q5_K_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt);
+void ggml_mul_mat_q3_K_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt);
+void ggml_mul_mat_iq4_xs_q8_K_tokens(int n, float * GGML_RESTRICT s, size_t hs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, size_t hy, int nt);
 void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 

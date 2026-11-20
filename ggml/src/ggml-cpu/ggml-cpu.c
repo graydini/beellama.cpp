@@ -1241,6 +1241,47 @@ static void ggml_compute_forward_mul_mat_one_chunk(
 
     const size_t src1_col_stride = src1_cont || src1->type != vec_dot_type ? row_size : nb11;
 
+    // Gate at the kernels own batch width: a routed MoE expert only sees tokens*top_k/experts
+    // rows (a handful at prompt-batch sizes), so requiring eight left this unused.
+    // A run of tokens against one weight row shares the weight-side decode that the per-(row, token)
+    // dots below repeat for every token. Plain shapes only: no head broadcast, at least a batch of
+    // tokens in this thread's range, and nrows==1 so nothing else is claiming that batching.
+    if (!params->use_ref && num_rows_per_vec_dot == 1 && ne02 == 1 && ne03 == 1 &&
+            ne12 == 1 && ne13 == 1 && ir1_end - ir1_start >= 4 &&
+            nb00 == (size_t) ggml_type_size(type) &&
+            (type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q4_K ||
+             type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q6_K ||
+             type == GGML_TYPE_IQ4_XS)) {
+        const char * GGML_RESTRICT y0 = (const char *) wdata + ir1_start * src1_col_stride;
+        const int ntok = ir1_end - ir1_start;
+
+        for (int64_t ir0 = ir0_start; ir0 < ir0_end; ++ir0) {
+            float * GGML_RESTRICT drow =
+                (float *) ((char *) dst->data + ir0 * nb0 + ir1_start * nb1);
+            const char * GGML_RESTRICT xrow = (const char *) src0->data + ir0 * nb01;
+
+            switch (type) {
+                case GGML_TYPE_Q3_K:
+                    ggml_mul_mat_q3_K_q8_K_tokens(ne00, drow, nb1, xrow, y0, src1_col_stride, ntok);
+                break;
+                case GGML_TYPE_Q4_K:
+                    ggml_mul_mat_q4_K_q8_K_tokens(ne00, drow, nb1, xrow, y0, src1_col_stride, ntok);
+                break;
+                case GGML_TYPE_Q5_K:
+                    ggml_mul_mat_q5_K_q8_K_tokens(ne00, drow, nb1, xrow, y0, src1_col_stride, ntok);
+                break;
+                case GGML_TYPE_IQ4_XS:
+                    ggml_mul_mat_iq4_xs_q8_K_tokens(ne00, drow, nb1, xrow, y0, src1_col_stride, ntok);
+                break;
+                default:
+                    ggml_mul_mat_q6_K_q8_K_tokens(ne00, drow, nb1, xrow, y0, src1_col_stride, ntok);
+                break;
+            }
+        }
+
+        return;
+    }
+
     // attempt to reduce false-sharing (does not seem to make a difference)
     // 16 * 2, accounting for mmla kernels
     float tmp[32];
