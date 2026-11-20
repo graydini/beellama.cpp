@@ -1902,7 +1902,7 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         return;
     }
     // GGML_CUDA_DQ_Q6K (unset/invalid = arch default, 0 = off, 1 = on).
-    const bool dq_default = GGML_CUDA_CC_IS_RDNA3_5(cc);
+    const bool dq_default = GGML_CUDA_CC_IS_RDNA3_5(cc) || (GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_DP4A);
     if (ggml_cuda_dq_mmv_enabled(dq_default) && ne11 == 1
             && (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K
                 || (src0->type == GGML_TYPE_Q6_K && ggml_cuda_dq_q6k_enabled(dq_default)))
@@ -4049,7 +4049,7 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph 
             }
 
             if (ggml_cuda_should_fuse_mul_mat_vec_q(up)) {
-                const bool dq_default = GGML_CUDA_CC_IS_RDNA3_5(ggml_cuda_info().devices[cuda_ctx->device].cc);
+                const bool dq_default = GGML_CUDA_CC_IS_RDNA3_5(ggml_cuda_info().devices[cuda_ctx->device].cc) || (GGML_CUDA_CC_IS_NVIDIA(ggml_cuda_info().devices[cuda_ctx->device].cc) && ggml_cuda_info().devices[cuda_ctx->device].cc < GGML_CUDA_CC_DP4A);
                 if (ggml_cuda_dq_mmv_enabled(dq_default) && ids == nullptr
                         && ggml_get_glu_op(glu) == GGML_GLU_OP_SWIGLU
                         && (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K

@@ -24,19 +24,24 @@ bool ggml_cuda_dq_q6k_enabled(bool arch_default) {
 }
 
 // Rows-per-block tuning knob. Only 1/2/4/8 are instantiated; anything else
-// warns once and falls back to 1. Cached so we don't re-read the env per matvec.
+// warns once and falls back to the arch default. Returns -1 when unset so the
+// caller can apply that default. Cached so we do not re-read the env per matvec.
 static int dq_num_rows_init() {
     const char * v = getenv("GGML_CUDA_DQ_ROWS");
-    if (!v) return 1;
+    if (!v) return -1;
     const int r = atoi(v);
     if (r == 1 || r == 2 || r == 4 || r == 8) return r;
-    GGML_LOG_WARN("%s: unsupported GGML_CUDA_DQ_ROWS=%s (expected 1/2/4/8), using 1\n", __func__, v);
-    return 1;
+    GGML_LOG_WARN("%s: unsupported GGML_CUDA_DQ_ROWS=%s (expected 1/2/4/8), using arch default\n", __func__, v);
+    return -1;
 }
 
-static int dq_num_rows() {
-    static const int rows = dq_num_rows_init();
-    return rows;
+// Devices without native dp4a (pre-Pascal) are dequant-bound in this kernel, so a
+// wider row block amortizes each block dequant over more rows: 4 measured ~1.34x
+// over 1 on a GTX 750 Ti (sm_50), while 8 regressed there. Everywhere else keep 1.
+static int dq_num_rows(int cc) {
+    static const int ov = dq_num_rows_init();
+    if (ov > 0) return ov;
+    return ggml_cuda_highest_compiled_arch(cc) < GGML_CUDA_CC_DP4A ? 4 : 1;
 }
 
 // Q4_K scale/min extraction, identical to get_scale_min_k4 in convert.cu.
@@ -654,7 +659,7 @@ static void launch_dq_glu_q6_K(const void * vx_up, const void * vx_gate, const f
 }
 
 #define DQ_DISPATCH_ROWS(LAUNCH, ...)                          \
-    switch (dq_num_rows()) {                                   \
+    switch (dq_num_rows(ggml_cuda_info().devices[ctx.device].cc)) {                                   \
         case 2:  LAUNCH<2>(__VA_ARGS__); break;               \
         case 4:  LAUNCH<4>(__VA_ARGS__); break;               \
         case 8:  LAUNCH<8>(__VA_ARGS__); break;               \
