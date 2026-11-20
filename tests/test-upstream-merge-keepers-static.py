@@ -24,20 +24,36 @@ def main() -> None:
     qwen4exp_h = (ROOT / "src/models/models.h").read_text(encoding="utf-8")
     for needle in (
         "LLM_KV_NEXTN_PREDICT_LAYERS",
-        "const bool mtp_only",
+        "const auto nf = nextn_flags(ml, LLM_TENSOR_HC_ATTN_NORM);",
         "LLM_TENSOR_NEXTN_EH_PROJ",
         "LLM_TENSOR_NEXTN_HC_HEAD_NORM",
-        "TENSOR_NOT_REQUIRED | flags",
+        "const int trunk_flags = nf.trunk;",
+        "load_block(il, trunk_flags)",
         "layer.nextn.hc_head_norm ? layer.nextn.hc_head_norm : model.hc_head_norm",
         "qwen4exp_shared_model",
         "LLM_GRAPH_TYPE_DECODER_MTP",
         "llama_model_qwen4exp::graph_mtp::graph_mtp",
-        "mctx_hyb != nullptr && mctx_hyb->get_idx() != nullptr",
-        "(!cparams.embeddings_nextn || cparams.embeddings_nextn_masked)",
-        "if (inp_out_ids && cparams.embeddings_nextn && !cparams.embeddings_nextn_masked)",
+        "mctx_idx && hparams.indexer_kpool > 0",
+        "crop_before_nextn(inp_out_ids)",
+        "crop_after_nextn(inp_out_ids)",
     ):
         require(qwen4exp, needle, "Qwen4Exp standalone MTP draft-head support is incomplete")
     require(qwen4exp_h, "struct graph_mtp : public graph", "Qwen4Exp MTP graph declaration is missing")
+    # Upstream centralized the same admission/cropping rules. The loader helper
+    # is also exercised by test-nextn-flags with trunk/sidecar/skip fixtures.
+    model = (ROOT / "src/llama-model.cpp").read_text(encoding="utf-8")
+    for needle in (
+        'ml.get_weight(tn(trunk_probe, "weight", 0).str().c_str()) == nullptr',
+        'ml.get_weight(tn(LLM_TENSOR_NEXTN_EH_PROJ, "weight", hparams.n_layer()).str().c_str()) == nullptr',
+        "trunk = TENSOR_NOT_REQUIRED;",
+        "mtp |= TENSOR_SKIP;",
+    ):
+        require(model, needle, "shared NextN admission must preserve standalone sidecar loading")
+    graph_h = (ROOT / "src/llama-graph.h").read_text(encoding="utf-8")
+    require(graph_h, "return inp_out_ids != nullptr && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked);",
+            "NextN crop-before must preserve all requested hidden rows")
+    require(graph_h, "return inp_out_ids != nullptr && cparams.embeddings_nextn && !cparams.embeddings_nextn_masked;",
+            "NextN crop-after must keep the unmasked hidden-state extraction")
 
     hybrid_idx = (ROOT / "src/llama-memory-hybrid-idx.cpp").read_text(encoding="utf-8")
     constructors = hybrid_idx.split("llama_memory_hybrid_idx::llama_memory_hybrid_idx(")[1:]
@@ -50,8 +66,8 @@ def main() -> None:
 
     qwen4exp_converter = (ROOT / "conversion/qwen4exp.py").read_text(encoding="utf-8")
     for needle in (
-        '_MTP_MIXER_PREFIX = "mtp.hyper_connection_mixer."',
-        'f"model.layers.{cls._original_block_count}.{suffix}"',
+        '"hyper_connection_mixer": "nextn_hc_head"',
+        'f"model.layers.{cls._original_block_count}.{cls._MTP_EXTRA[part]}.{rest}"',
     ):
         require(
             qwen4exp_converter,
@@ -253,16 +269,18 @@ def main() -> None:
     if "case LLM_ARCH_DFLASH:" in null_memory_arches:
         raise AssertionError("DFlash requires its own KV cache; routing it to null memory crashes graph reservation")
     mtp_hybrid_qwen = create_memory.split("const bool mtp_on_hybrid_qwen", 1)[1].split(";", 1)[0]
-    require(
-        mtp_hybrid_qwen,
-        "arch == LLM_ARCH_QWEN4EXP",
-        "Qwen4Exp MTP must use a plain attention cache rather than the target hybrid cache",
-    )
-    require(
-        create_memory,
-        "params.ctx_type == LLAMA_CONTEXT_TYPE_MTP && arch == LLM_ARCH_QWEN4EXP",
-        "only the Qwen4Exp MTP cache may opt out of quantized-cache activation rotation",
-    )
+    if "arch == LLM_ARCH_QWEN4EXP" in mtp_hybrid_qwen:
+        raise AssertionError("Qwen4Exp MTP requires its owned hybrid/QSA indexer, not a plain dense cache")
+    require(create_memory, "arch == LLM_ARCH_QWEN4EXP && params.ctx_type == LLAMA_CONTEXT_TYPE_MTP",
+            "Qwen4Exp MTP must select only its draft attention/indexer layer")
+    require(qwen4exp, 'qwen4exp_shared_model(cparams, model, "token_embd")',
+            "shared Qwen4Exp MTP must borrow the target embedding")
+    require(qwen4exp, 'qwen4exp_shared_model(cparams, model, "output")',
+            "shared Qwen4Exp MTP must borrow the target output projection")
+    arch_tests = (ROOT / "tests/test-llama-archs.cpp").read_text(encoding="utf-8")
+    for needle in ("draft->tok_embd = nullptr;", "draft->output = nullptr;",
+                   "dynamic_cast<llama_memory_hybrid_idx *>"):
+        require(arch_tests, needle, "shared MTP reservation needs a missing-global-tensor regression")
 
     dflash = (ROOT / "src/models/dflash.cpp").read_text(encoding="utf-8")
     if dflash.count("Kcur = llama_mul_mat_hadamard(ctx0, Kcur") != 2:

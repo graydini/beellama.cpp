@@ -1,8 +1,15 @@
-# BeeLlama v0.4.7 features
+# BeeLlama v0.5.0 features
 
-BeeLlama v0.4.7 keeps a small fork surface on top of upstream llama.cpp. Use
+BeeLlama v0.5.0 keeps a small fork surface on top of upstream llama.cpp. Use
 this page to choose a feature; use the [argument reference](beellama-args.md)
 for exact names, environment variables, defaults, and validation ranges.
+
+## SINQ offline quantization optimizer
+
+SINQ preconditions Qwen3.5 weights before standard IQ/Q quantization, using
+fixed settings or an offline per-tensor optimizer. **Conditioned GGUFs require
+BeeLlama.** See the [SINQ feature guide](sinq.md) for the mechanism, supported
+codecs, arguments, configuration schemas, activation export and execution limits.
 
 ## KVarN target KV cache
 
@@ -403,6 +410,15 @@ batching and impose no Bee-specific 64-token cadence. `cache_prompt=false`,
 slot eviction, corrupt or incompatible state, and the absence of one common
 target/draft/speculative plan remain reason-coded misses.
 
+For structured KVarN prompts, mid-prompt checkpoints move to
+`floor(user_start / group) * group`, provided that boundary is nonzero.
+These seam anchors obey `--checkpoint-min-step` and the per-slot FIFO
+checkpoint cap; the last user seam is exempt from the spacing requirement.
+A retained seam anchor is less than one descriptor group before its user
+boundary, but this does not guarantee a one-group limit on total follow-up
+replay. Standard/recurrent cache scheduling, raw/unstructured periodic anchors,
+snapped end anchors, and the checkpoint alignment guard remain unchanged.
+
 RAM entries are immutable and repeatably restorable. Admission serializes a
 self-contained target/draft/speculative candidate before publishing it and
 clears an idle unified slot only after admission succeeds. Restore prepares and
@@ -512,6 +528,14 @@ destination usable. Deferred standard-tail copy reports allocation/transfer
 preparation and compute failures distinctly. A failed destination may be
 evicted as cleanup, but state save, the next decode, sequence reuse, and server
 handoff cannot observe it as a completed copy.
+
+Disk slot saves include checkpoint metadata and the live owned-draft and
+speculative continuation state. Restore prepares target, owned draft, and
+speculative state before publishing any component. A malformed draft appendix
+rejects the restore without publishing the target. Shared draft KV is never
+serialized or restored independently. A legacy target-only file used with an
+owned draft requires full prompt reevaluation rather than reusing a mismatched
+draft epoch.
 
 ### Backend routes
 
@@ -713,6 +737,8 @@ model, corpus, context, and batching constant.
 - [`--save-all-logits`](beellama-args.md#kld-measurement)
 - [`--kl-divergence`](beellama-args.md#kld-measurement)
 - [`--kl-divergence-base`](beellama-args.md#kld-measurement)
+- [`--ppl-full`](beellama-args.md#kld-measurement)
+- [`--kld-token-output`](beellama-args.md#kld-measurement)
 - Upstream `-c`, `-b`, and `-ub`
 
 ### Measurement and validation
@@ -722,6 +748,14 @@ the same evaluation tokens, logical batch, and physical ubatch. Treat a nonzero
 process exit as a failed measurement rather than a score.
 
 ### Known limitations
+
+`--ppl-full` scores all N-1 next-token targets from the tokenized corpus,
+including the remainder and targets across context boundaries. State resets
+every context, with no overlap or per-context BOS replacement. With a BF16
+reference it measures full-vocabulary `KL(P_BF16 || P_candidate)` and can write
+ordered per-token TSV using `--kld-token-output`. The compact reference
+approximates probabilities, so measure a matched BF16 self-comparison floor
+before interpreting small differences.
 
 The base file is tied to its vocabulary, evaluation tokens, and context size.
 It is a measurement artifact, not a portable model format.

@@ -1,9 +1,15 @@
-# BeeLlama v0.4.7 argument reference
+# BeeLlama v0.5.0 argument reference
 
 This page covers Bee-owned arguments and the upstream arguments whose behavior
 BeeLlama extends. Run `llama-server --help` or `llama-cli --help` for the full
 upstream surface. See [BeeLlama features](beellama-features.md) for use cases,
 limits, and measurement guidance.
+
+## SINQ-derived native IQ/Q preconditioning
+
+See the [SINQ feature guide](sinq.md#quantizer-arguments) for all SINQ quantizer
+arguments, defaults, JSON schemas and offline optimizer controls. Conditioned
+GGUFs require BeeLlama at inference.
 
 ## KVarN cache types and SWA overrides
 
@@ -244,6 +250,7 @@ behavior. The `--spec-dm-*` rows are Bee server additions.
 | `--spec-draft-n-max N` | `LLAMA_ARG_SPEC_DRAFT_N_MAX` | Upstream: `3`; omitted DFlash: `dflash.block_size - 1` | Sets the maximum draft depth. An explicit CLI or env value always wins; upstream clamps values above the drafter's trained limit. A block-16 drafter therefore defaults to 15 only when this setting is omitted. |
 | `--spec-draft-n-min N` | `LLAMA_ARG_SPEC_DRAFT_N_MIN` | `0` | Sets the minimum number of draft tokens used by upstream speculation. |
 | `--spec-draft-ubatch-size N`, `-ubd N` | `LLAMA_ARG_SPEC_DRAFT_UBATCH_SIZE` | `128` or larger for parallel DFlash/DSpark | Overrides the physical batch capacity of a model-backed draft context without changing target `-ub`. A smaller draft ubatch can reduce draft graph and workspace memory, but it can also reduce prompt catch-up throughput. |
+| `--spec-draft-n-ubatch N` | `LLAMA_ARG_SPEC_DRAFT_N_UBATCH` | Same automatic policy when omitted | Upstream spelling for the same positive draft capacity. Explicit `0` inherits target `-ub`; it does not select Bee's omitted-option default. |
 | `--spec-draft-p-min P`, `--draft-p-min P` | `LLAMA_ARG_SPEC_DRAFT_P_MIN` | `0.0` | Stops an individual greedy draft when its probability falls below `P`; this is independent of the profit controller. |
 | `--spec-dm-controller MODE` | `LLAMA_ARG_SPEC_DM_CONTROLLER` | `profit` | For DFlash1, `profit` adapts depth from measured cycle profit and `off` keeps the resolved or explicit maximum static. DFlash2 always uses its fixed trained block limit and selector confidence; other speculative modes are unchanged. |
 | `--spec-dm-profit-min F` | `LLAMA_ARG_SPEC_DM_PROFIT_MIN` | `0.05` | Sets the minimum margin over the no-spec baseline before clearing disable dwell. Range: `0.0` to `0.50`. |
@@ -259,7 +266,9 @@ capacity. Without an explicit `--spec-draft-ubatch-size`, draft physical size
 is 128; for DFlash/DSpark it grows to `max(128, parallel * (n_max + 1))`
 to fit merged noise blocks. An explicit value is not raised automatically.
 Existing context normalization caps it to the inherited logical size, so `-b`
-must also fit a merged block. Target `-ub/--ubatch-size` remains independent.
+must also fit a merged block. Explicit upstream `--spec-draft-n-ubatch 0`
+inherits target `-ub` without automatic draft growth; the last explicit draft
+ubatch option wins. Target `-ub/--ubatch-size` remains independent.
 N-gram-only modes do not create a draft context.
 
 ## Reasoning loop guard
@@ -309,8 +318,18 @@ configuration example.
 |---|---|---|---|
 | `--save-all-logits FNAME`, `--kl-divergence-base FNAME` | — | Unused | Without `--kl-divergence`, writes the base run's compressed log probabilities to `FNAME`. |
 | `--kl-divergence` | — | Off | Compares the current run with the file supplied by `--kl-divergence-base` and returns a nonzero exit code on read or evaluation failure. |
+| `--ppl-full` | N/A | Off | Scores all N-1 next-token targets, including remainder and context-boundary targets. Requires `-f` and a logits file; incompatible with `--chunks`, `--ppl-stride`, and task scoring. |
+| `--kld-token-output FILE` | N/A | Unused | Writes ordered per-token TSV for `--ppl-full`: input index, context position, target token, KLD, base/candidate NLL, and top-1 agreement. Reference-writing runs mark unavailable comparison fields `NA`. |
 
 Use the same corpus, context, logical batch, and physical ubatch for both KLD legs.
+Full-corpus mode tokenizes once with special tokens, resets state every context,
+and uses no overlap or per-context BOS replacement. Its compact reference
+retains the full vocabulary log-probability range and uses a separate format
+from legacy KLD files. With a BF16 baseline, the comparison direction is
+`KL(P_BF16 || P_candidate)` over the full vocabulary. Run a matched BF16
+self-comparison to measure the compact-reference floor; the reference is not
+lossless. Header validation checks context, vocabulary, and tokens, not all
+runtime settings, so keep tokenizer/model settings matched as well.
 
 ## MoE expert cache and prefill routing
 

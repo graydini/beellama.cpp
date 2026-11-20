@@ -144,14 +144,21 @@ def main() -> None:
 
     common_source = (ROOT / "common/common.cpp").read_text(encoding="utf-8")
     fit_callsite = common_source.split(
-        "if (params.fit_params) {", 1
-    )[1].split("llama_model * model = llama_model_load_from_file", 1)[0]
+        "void common_fit_apply(", 1
+    )[1].split("common_init_result::common_init_result", 1)[0]
     if "common_fit_params(" not in fit_callsite:
-        raise AssertionError("common init no longer invokes upstream parameter fitting")
+        raise AssertionError("common fit adapter no longer invokes upstream parameter fitting")
+    init_fit = common_source.split("common_init_result::common_init_result", 1)[1].split(
+        "llama_model * model = llama_model_load_from_file", 1
+    )[0]
+    if "common_fit_apply(params, mparams, cparams);" not in init_fit or \
+            "catch (const common_params_fit_unsafe_extra_exception & e)" not in init_fit:
+        raise AssertionError("common init must invoke the fit adapter and abort unsafe extra-context fitting")
     if "fit_status != COMMON_PARAMS_FIT_STATUS_SUCCESS" in fit_callsite or \
             "failed to fit parameters with exact Bee validation" in fit_callsite:
         raise AssertionError("common init hard-fails an advisory upstream fit conflict")
-    if "fit_status == COMMON_PARAMS_FIT_STATUS_UNSAFE_EXTRA" not in fit_callsite:
+    if "fit_status == COMMON_PARAMS_FIT_STATUS_UNSAFE_EXTRA" not in fit_callsite or \
+            "throw common_params_fit_unsafe_extra_exception(" not in fit_callsite:
         raise AssertionError("unsafe KVarN extra-context measurements do not fail closed")
 
     server_tests = (ROOT / "tests/test-server-prompt-checkpoint.cpp").read_text(encoding="utf-8")
@@ -299,7 +306,10 @@ def main() -> None:
     decode_failure = server_context.split("if (ret != 0)", 1)[1].split(
         "// retry with half the batch size", 1
     )[0]
-    if "batch_view.seq_id[0]" not in decode_failure or "return true" not in decode_failure:
+    if ("owners.insert(owners.end(), token.seq_ids_extra.begin(), token.seq_ids_extra.end())" not in decode_failure
+            or "for (const llama_seq_id owner : owners)" not in decode_failure
+            or "slot.id != owner" not in decode_failure
+            or "return true" not in decode_failure):
         raise AssertionError("attributable one-token decode failure still cancels unrelated slots")
 
     decode_body = server_context.split("bool decode(int32_t & n_batch", 1)[1].split(
@@ -309,8 +319,8 @@ def main() -> None:
         raise AssertionError("server exposes asynchronous target KV updates")
 
     context_source = (ROOT / "src/llama-context.cpp").read_text(encoding="utf-8")
-    context_decode = context_source.split("llama_context::decode(const llama_batch & batch_inp)", 1)[1].split(
-        "llama_context::encode", 1
+    context_decode = context_source.split("llama_context::decode(const llama_batch_ext & batch_inp)", 1)[1].split(
+        "llama_context::build_graph", 1
     )[0]
     if "cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP" not in context_decode or "synchronize();" not in context_decode:
         raise AssertionError("MTP decode exposes asynchronous draft KV updates")
@@ -335,7 +345,7 @@ def main() -> None:
     if "model.split_mode()" in constructor:
         raise AssertionError("standard overlay placement still uses CLI split mode instead of realized body storage")
     standard_order = [
-        constructor.find("ggml_backend_alloc_ctx_tensors_from_buft"),
+        constructor.find('ctxs_bufs.emplace(std::move(ctx), buft, "kv cache")'),
         constructor.find("validate_meta_body(layer, owner_k"),
         constructor.find("finalize_tail_overlay_metadata()"),
         constructor.find('ggml_format_name(layer.k_tail, "cache_k_tail_l%d"'),
@@ -575,7 +585,8 @@ def main() -> None:
             raise AssertionError(
                 f"Vulkan KVarN materialization live descriptor dispatch lacks {required}"
             )
-    if '"src10", "src11"' not in vulkan:
+    vulkan_debug = (ROOT / "ggml/src/ggml-vulkan/ggml-vulkan-debug.cpp").read_text(encoding="utf-8")
+    if '"src10", "src11"' not in vulkan_debug:
         raise AssertionError("Vulkan graph debugging does not cover the retained 12-source tensor contract")
     if graph.count("if (tail_route == LLAMA_KV_TAIL_ROUTE_NATIVE)") < 2 or graph.count(
             "ggml_concat(ctx0, k_tail, k_tail_current, 2)") < 2:

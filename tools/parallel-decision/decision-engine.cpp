@@ -12,6 +12,24 @@
 #include <stdexcept>
 
 // Toggle debug output with LLAMA_DECISION_DEBUG env var
+// the fork's decision engine predates upstream's common_batch class; keep the raw llama_batch
+// path it was written against, with the two helpers upstream used to provide
+static void common_batch_clear(llama_batch & batch) {
+    batch.n_tokens = 0;
+}
+
+static void common_batch_add(llama_batch & batch, llama_token id, llama_pos pos,
+                             std::initializer_list<llama_seq_id> seq_ids, bool logits) {
+    const int32_t i = batch.n_tokens++;
+    batch.token[i] = id;
+    batch.pos[i] = pos;
+    batch.n_seq_id[i] = (int32_t) seq_ids.size();
+    for (size_t k = 0; k < seq_ids.size(); ++k) {
+        batch.seq_id[i][k] = seq_ids.begin()[k];
+    }
+    batch.logits[i] = logits;
+}
+
 namespace { bool debug_enabled() { static bool v = std::getenv("LLAMA_DECISION_DEBUG") != nullptr; return v; } }
 #define DECISION_DEBUG(fmt, ...) do { if (debug_enabled()) { fprintf(stderr, "[decision-debug] " fmt "\n", ##__VA_ARGS__); } } while(0)
 
@@ -897,7 +915,7 @@ std::pair<std::string, std::string> render_prompt(const common_chat_templates * 
     usr.role    = "user";
     usr.content = sentinel;
     in.messages = { sys, usr };
-    const std::string prompt = common_chat_templates_apply(tmpls, in).prompt;
+    const std::string prompt = common_chat_templates_apply(tmpls, in).prompt.str();
     const size_t at = prompt.find(sentinel);
     if (at == std::string::npos) {
         throw std::runtime_error("the chat template did not keep the user message");
